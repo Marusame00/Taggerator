@@ -297,6 +297,66 @@
         return false;
     }
 
+    // A chip is "latched" when the prompt text actually binds to something the
+    // WebUI will load: a network tag (<lora:...>, <lyco:...>, <hypernet:...>)
+    // is latched by definition, and a bare word is latched when it matches the
+    // name of a loaded textual-inversion embedding. The embedding list is
+    // optional — if the API is off we simply never badge bare words.
+    var NETWORK_TAG_RE = /^<\s*(lora|lyco|lycoris|hypernet|embedding)\s*:/i;
+    var knownEmbeddings = null;
+    var embeddingsRequested = false;
+
+    function networkTagKind(label) {
+        var m = NETWORK_TAG_RE.exec(label);
+        return m ? m[1].toLowerCase() : null;
+    }
+
+    function embeddingName(label) {
+        if (!knownEmbeddings) return null;
+        var key = label.trim().toLowerCase();
+        if (key === "") return null;
+        if (knownEmbeddings.has(key)) return key;
+        // Embeddings are often referenced by bare filename, without the
+        // folder or the .pt/.safetensors extension.
+        var base = key.split(/[\\/]/).pop().replace(/\.(pt|safetensors|bin|ckpt)$/i, "");
+        if (base !== key && knownEmbeddings.has(base)) return base;
+        return null;
+    }
+
+    function loadKnownEmbeddings() {
+        if (embeddingsRequested) return;
+        embeddingsRequested = true;
+        if (typeof window.fetch !== "function") return;
+        try {
+            window
+                .fetch("sdapi/v1/embeddings", { headers: { Accept: "application/json" } })
+                .then(function (r) {
+                    return r.ok ? r.json() : null;
+                })
+                .then(function (data) {
+                    if (!data || !data.loaded) return;
+                    var set = new Set();
+                    Object.keys(data.loaded).forEach(function (n) {
+                        var lower = n.toLowerCase();
+                        set.add(lower);
+                        // Also index the bare filename so a prompt that omits
+                        // the folder or the .pt/.safetensors extension matches.
+                        var base = lower
+                            .split(/[\\/]/)
+                            .pop()
+                            .replace(/\.(pt|safetensors|bin|ckpt)$/i, "");
+                        if (base !== "") set.add(base);
+                    });
+                    knownEmbeddings = set;
+                    // Re-render so badges appear without waiting for a keystroke.
+                    for (var i = 0; i < fields.length; i++) {
+                        renderTags(fields[i].textarea, fields[i].container);
+                    }
+                })
+                .catch(function () {});
+        } catch (e) {}
+    }
+
     function renderTags(textarea, container) {
         // An inline chip edit owns the DOM while it is open. A re-render here
         // (the 500ms poller catching Gradio echoing the textarea value, or a
@@ -370,11 +430,19 @@
                     chip.classList.add("no-match");
                 }
             }
+            var kind = networkTagKind(label);
+            var embed = kind ? null : embeddingName(label);
+            var latchNote = kind
+                ? "latched: " + kind + " network tag"
+                : embed
+                ? 'latched: textual inversion "' + embed + '"'
+                : "";
             chip.title =
                 label === ""
                     ? label
                     : label +
                       (isDup ? "  \u2014 duplicate" : "") +
+                      (latchNote ? "  \u2014 " + latchNote : "") +
                       "  (double-click: edit, Alt+scroll: weight, Alt+click: delete)";
             if (label === "") {
                 chip.textContent = "\u00b7";
@@ -383,6 +451,14 @@
                 chip.textContent = label.slice(0, MAX_TAG_LEN) + "\u2026";
             } else {
                 chip.textContent = label;
+            }
+            if (latchNote !== "") {
+                chip.classList.add("latched");
+                var badge = document.createElement("span");
+                badge.className = "taggerator-latch";
+                badge.textContent = "\u2713";
+                badge.setAttribute("aria-hidden", "true");
+                chip.appendChild(badge);
             }
             container.appendChild(chip);
         });
@@ -557,6 +633,9 @@
             }
             if (!e.shiftKey) return;
             var from = Number(chip.dataset.index);
+            // The first chip has nowhere to move left to; without this guard
+            // to = -1 and splice() inserts it second-to-last instead.
+            if (from <= 0) return;
             commitReorder(textarea, container, from, from - 1);
         });
 
@@ -693,6 +772,7 @@
         PROMPT_IDS.forEach(function (id) {
             setup(id);
         });
+        loadKnownEmbeddings();
     }
 
     function startObserving() {

@@ -137,6 +137,22 @@
     opacity: 0.4;
 }
 
+/* Latched: the tag binds to something the WebUI will actually load (a network
+   tag, or a loaded textual-inversion embedding). */
+.taggerator-chip.latched {
+    border-color: rgba(64, 214, 122, 0.75);
+}
+
+.taggerator-latch {
+    display: inline-block;
+    margin-left: 4px;
+    font-size: 10px;
+    line-height: 1;
+    font-weight: 700;
+    color: rgba(64, 214, 122, 0.95);
+    vertical-align: 1px;
+}
+
 /* Inline chip editing (double-click). */
 .taggerator-chip.editing {
     cursor: text;
